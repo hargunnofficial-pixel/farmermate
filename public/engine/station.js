@@ -16,15 +16,25 @@ export const STATION = {
   everyMin: 10,
 };
 
-/** Last `hours` of readings, oldest first. */
+/** Last `hours` of readings, oldest first.
+ * The database returns at most 1000 rows per request, so fetch newest-first in pages
+ * (otherwise a week of readings gets cut off at the oldest 1000 and the app thinks the station is offline). */
 export async function fetchReadings(hours = 168) {
   const since = new Date(Date.now() - hours * 3600000).toISOString();
-  const q =
-    `${STATION.url}/rest/v1/readings?select=created_at,temperature,humidity,soil_pct,leaf_raw,leaf_wet` +
-    `&station_id=eq.${encodeURIComponent(STATION.id)}&created_at=gte.${encodeURIComponent(since)}&order=created_at.asc&limit=2000`;
-  const res = await fetch(q, { headers: { apikey: STATION.key } });
-  if (!res.ok) throw new Error(`station ${res.status}`);
-  const rows = await res.json();
+  const PAGE = 1000;
+  let rows = [];
+  for (let page = 0; page < 5; page++) {
+    const q =
+      `${STATION.url}/rest/v1/readings?select=created_at,temperature,humidity,soil_pct,leaf_raw,leaf_wet` +
+      `&station_id=eq.${encodeURIComponent(STATION.id)}&created_at=gte.${encodeURIComponent(since)}` +
+      `&order=created_at.desc&limit=${PAGE}&offset=${page * PAGE}`;
+    const res = await fetch(q, { headers: { apikey: STATION.key } });
+    if (!res.ok) throw new Error(`station ${res.status}`);
+    const batch = await res.json();
+    rows = rows.concat(batch);
+    if (batch.length < PAGE) break;
+  }
+  rows.reverse();
   return rows.map((r) => ({
     at: Date.parse(r.created_at),
     temp: r.temperature,
