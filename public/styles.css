@@ -523,3 +523,24 @@ button.pri:hover { border-color: var(--line-strong); }
 .chart-legend .lf::before { background: var(--blue); }
 .chart-legend .lf.temp::before { background: var(--red); }
 .chart-legend .fcl::before { background: none; border: 1.5px dashed var(--muted); width: 10px; height: 0; border-radius: 0; vertical-align: middle; }
+
+/* Powdery mildew index card */
+.fc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pm-score { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.pm-score .big-num small { font-size: 14px; font-weight: 600; opacity: .6; margin-left: 2px; }
+.pm-card .wet-bar .pm-fill { background: var(--green); }
+.pm-card.l1 .wet-bar .pm-fill { background: var(--amber); }
+.pm-card.l2 .wet-bar .pm-fill { background: var(--red); }
+.pm-chart .legend { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.pm-ahead-key::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 2px; vertical-align: -1px;
+  background: repeating-linear-gradient(45deg, var(--line, #ccc) 0 2px, transparent 2px 4px); border: 1px solid var(--line, #ccc); }
+.pm-bars { display: flex; align-items: flex-end; gap: 3px; height: 72px; }
+.pm-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.pm-col i { display: block; width: 100%; max-width: 18px; border-radius: 3px 3px 0 0; background: var(--green); }
+.pm-col i.l1 { background: var(--amber); } .pm-col i.l2 { background: var(--red); }
+.pm-col.pending i, .pm-col.ahead i { opacity: .55; background-image: repeating-linear-gradient(45deg, rgba(255,255,255,.55) 0 2px, transparent 2px 4px); }
+.pm-col.gap i { opacity: .35; }
+.pm-col small { font-size: 9px; line-height: 1.6; opacity: .65; }
+.pm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pm-actions [aria-pressed="true"] { outline: 2px solid var(--green); }
+.pm-source { opacity: .7; }

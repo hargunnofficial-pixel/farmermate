@@ -2,6 +2,7 @@ import { STRINGS, CROPS, WEATHER_CODES } from './i18n.js';
 import { CROP_DATA, STAGES, THREATS, STAGE_TASKS } from './engine/crops.js';
 import { farmInsights, sprayWindow } from './engine/brain.js';
 import { STATION, fetchReadings, fetchStationForecast, stationStatus, stationRisk, compareForecast, stationSummary } from './engine/station.js';
+import { powderyIndex, dayKey } from './engine/mildew.js';
 
 /* =========================================================
    Storage (saved on this phone only)
@@ -44,6 +45,8 @@ const state = {
   stationForecast: null, // forecast for the station's own location, to compare with
   stationError: false,
   fieldMetric: 'rh',
+  sprays: store.get('km_sprays', []), // days the farmer sprayed: the mildew index restarts at 0
+  pmChecks: store.get('km_pm_checks', []), // plant checks for powdery mildew: [{ day, seen }] (data to tune the model later)
   fieldRange: 24,
 };
 if (state.profile && !state.profile.sown) state.profile.sown = {};
@@ -700,14 +703,24 @@ function fieldData(rangeH = 24) {
   const f = state.stationForecast;
   const compare = f ? compareForecast(readings, f.hourly, f.utcOffset, Date.now(), 24) : null;
   const compareRange = f ? compareForecast(readings, f.hourly, f.utcOffset, Date.now(), rangeH) : null;
-  return { readings, status, risk, compare, compareRange };
+  // How much warmer or cooler the station has been than the forecast over the last week, to correct the outlook.
+  const week = f ? compareForecast(readings, f.hourly, f.utcOffset, Date.now(), 168) : null;
+  const pm = powderyIndex(readings, {
+    offsetMin: STATION.utcOffsetMin,
+    sprays: state.sprays,
+    forecast: f ? { hourly: f.hourly, utcOffset: f.utcOffset } : null,
+    tBias: week?.tGap ?? 0,
+  });
+  pm.tBias = week?.tGap ?? 0;
+  return { readings, status, risk, compare, compareRange, pm };
 }
 
 // What the AI gets: the latest measured values and the measured disease risk.
 function stationPayload() {
   if (!state.station?.readings?.length) return undefined;
   const d = fieldData();
-  return stationSummary(d.readings, d.risk, d.compare) || undefined;
+  const s = stationSummary(d.readings, d.risk, d.compare);
+  return s ? { ...s, pmIndex: d.pm.index, pmRisk: ['low', 'medium', 'high'][d.pm.level] } : undefined;
 }
 
 const riskName = (id) => (THREATS[id] ? threatName(id) : lang() === 'hi' ? 'फफूंद रोग' : 'Fungal disease');
@@ -735,7 +748,7 @@ function stationTiles(last, compact = false) {
 async function renderFieldCard() {
   const box = $('#field-card');
   const draw = () => {
-    const { readings, status, risk } = fieldData();
+    const { readings, status, risk, pm } = fieldData();
     if (!readings.length) {
       box.replaceChildren(state.stationError ? h('div', { class: 'field-card empty' }, t('stationError')) : '');
       return;
@@ -748,7 +761,9 @@ async function renderFieldCard() {
           livePill(status)),
         stationTiles(status.last, true),
         h('div', { class: 'fc-foot' },
-          h('span', { class: `risk-chip l${risk.level}` }, h('i'), `${riskName(risk.threat)}: ${L[risk.level]}`),
+          h('span', { class: 'fc-chips' },
+            h('span', { class: `risk-chip l${risk.level}` }, h('i'), `${riskName(risk.threat)}: ${L[risk.level]}`),
+            h('span', { class: `risk-chip l${pm.level}` }, h('i'), `${threatName('powdery')}: ${L[pm.level]}`)),
           h('span', { class: 'link-ish' }, t('seeField'), icon('chevron', 'ic pri-go')))
       )
     );
@@ -756,6 +771,70 @@ async function renderFieldCard() {
   draw();
   await loadStation();
   if (state.view === 'home') draw();
+}
+
+/* ---- Powdery mildew index (Gubler-Thomas model on the station's temperatures) ---- */
+function mildewCard(pm) {
+  const L = t('riskLevels');
+  const todayK = dayKey(Date.now(), STATION.utcOffsetMin);
+  const sprayed = state.sprays.includes(todayK);
+  const save = () => {
+    store.set('km_sprays', state.sprays.slice(-60));
+    store.set('km_pm_checks', state.pmChecks.slice(-200));
+    renderField();
+  };
+  const toggleSpray = () => {
+    state.sprays = sprayed ? state.sprays.filter((d) => d !== todayK) : [...state.sprays, todayK];
+    save();
+  };
+  const logCheck = (seen) => {
+    state.pmChecks = [...state.pmChecks.filter((c) => c.day !== todayK), { day: todayK, seen }];
+    save();
+  };
+  const today = pm.today;
+  const todayLine =
+    today?.status === 'spray' ? t('pmTodaySpray')
+      : today?.status === 'warm' ? t('pmTodayWarm')
+        : today ? t('pmTodaySoFar')(Math.min(6, Math.floor(today.runMin / 60))) : null;
+  const lastGap = pm.days.slice(-3).some((x) => x.status === 'gap');
+
+  // Bars: the last 14 days (solid) and the forecast outlook (striped).
+  const past = pm.days.slice(-13).map((x) => ({ ...x, kind: 'past' }));
+  if (today) past.push({ day: today.day, index: today.index, level: null, kind: today.status === 'pending' ? 'pending' : 'past' });
+  const ahead = pm.outlook.filter((o) => !o.partial).map((o) => ({ ...o, kind: 'ahead' }));
+  const lvl = (i) => (i >= 60 ? 2 : i >= 40 ? 1 : 0);
+  const dayLabel = (k) => t('days')[new Date(`${k}T12:00:00Z`).getUTCDay()];
+  const bars = h('div', { class: 'pm-bars', role: 'img', 'aria-label': `${t('pmLast14')}: ${past.map((x) => x.index).join(', ')}` },
+    ...[...past, ...ahead].map((x) =>
+      h('span', { class: `pm-col ${x.kind}${x.status === 'gap' ? ' gap' : ''}`, title: `${x.day}: ${x.index}` },
+        h('i', { class: `l${lvl(x.index)}`, style: `height:${Math.max(4, x.index)}%` }),
+        h('small', null, dayLabel(x.day)))));
+  const bias = Math.round((pm.tBias || 0) * 10) / 10;
+
+  const seen = state.pmChecks.filter((c) => c.seen).length;
+  return h('div', { class: `card risk-card pm-card l${pm.level}` },
+    h('div', { class: 'rc-top' },
+      h('span', { class: 'rc-ic' }, icon(pm.level ? 'warn' : 'check')),
+      h('div', null, h('span', { class: 'small' }, t('pmTitle')), h('strong', { class: 'rc-level display' }, `${threatName('powdery')}: ${L[pm.level]}`))),
+    h('div', { class: 'pm-score' },
+      h('span', { class: 'big-num' }, String(pm.index), h('small', null, '/100')),
+      h('span', { class: 'small' }, pm.started ? t('pmScale') : t('pmNotStarted')(pm.trigger))),
+    h('div', { class: 'wet-bar', 'aria-hidden': 'true' }, h('i', { class: 'pm-fill', style: `width:${pm.index}%` })),
+    h('p', null, t('pmWhy')[pm.level]),
+    todayLine ? h('p', { class: 'small' }, h('strong', null, todayLine)) : null,
+    lastGap ? h('p', { class: 'small' }, t('pmGap')) : null,
+    h('div', { class: 'pm-chart' },
+      h('div', { class: 'legend small' }, h('span', null, t('pmLast14')), ahead.length ? h('span', { class: 'pm-ahead-key' }, t('pmOutlook')(bias)) : null),
+      bars),
+    h('p', { class: 'small' }, t('pmDo')[pm.level]),
+    h('div', { class: 'pm-actions' },
+      h('button', { type: 'button', class: 'btn-small soft', 'aria-pressed': String(sprayed), onclick: toggleSpray }, icon('check'), sprayed ? t('pmSprayedUndo') : t('pmSprayed')),
+      h('button', { type: 'button', class: 'btn-small soft', onclick: () => logCheck(true) }, t('pmSeen')),
+      h('button', { type: 'button', class: 'btn-small soft', onclick: () => logCheck(false) }, t('pmClean'))),
+    state.pmChecks.length ? h('p', { class: 'small' }, t('pmChecks')(state.pmChecks.length, seen)) : null,
+    h('button', { type: 'button', class: 'btn-small soft', style: 'align-self:flex-start', onclick: () => askAbout(t('pmAsk')(L[pm.level].toLowerCase())) }, icon('chat'), t('askWhy')),
+    h('p', { class: 'small pm-source' }, t('pmSource'))
+  );
 }
 
 /* ---- My field page ---- */
@@ -800,6 +879,7 @@ async function renderField() {
     h('button', { type: 'button', class: 'btn-small soft', style: 'align-self:flex-start', onclick: () => askAbout(t('askWhyQ')(L[d.risk.level].toLowerCase(), threat)) }, icon('chat'), t('askWhy'))
   );
   box.append(riskCard);
+  box.append(mildewCard(d.pm));
 
   /* field vs forecast */
   if (d.compare) {

@@ -10,6 +10,7 @@ A FarmerChat-style AI agronomist for small farmers. It's built as a TKS Focus **
 - **Scan a leaf**: take a photo and get the likely disease or pest, how sure the AI is, and what to do. Scans are kept in a field log.
 - **Trusted guides (RAG)**: answers are grounded in a built-in library of 32 farming guides, and it shows the source.
 - **Field Station (live sensors)**: an ESP32 sensor box on a real plant sends temperature, humidity, soil moisture and leaf wetness every 10 minutes. The **My field** page shows live values, disease risk measured from real leaf wetness, a 24-hour / 7-day chart, and how far the field is from the weather forecast. The AI chat uses these measured numbers too.
+- **Powdery mildew index (from the station)**: the published Gubler-Thomas risk index (UC Davis, used by UC IPM) runs on the station's own temperatures. It counts days with 6+ hours at 21–29°C, needs no wet leaves (so it suits dry Dubai), and gives a 0–100 score with low / medium / high, a 14-day chart and a 2-day outlook from the forecast corrected by how warm the station runs. Buttons record a spray (the index restarts at 0) and plant checks (white powder seen or not), to tune the model later.
 - **Works offline**: the app opens without internet and shows the last saved forecast. Light and dark mode.
 - **Free to run**: Gemini API free tier, Open-Meteo weather (no key), Vercel free hosting.
 
@@ -81,7 +82,7 @@ Set `ACCESS_PASSWORD` (on Vercel: Settings → Environment Variables) and everyo
 ```
 npm test
 ```
-There are 30 tests. They check the farm brain (crop stage, water need, disease risk, spray window), the RAG search (English and Hindi), the chat and scan APIs, input validation, the model router (retired, busy and out-of-quota models, a rejected API key) and the password lock. A **fake Gemini server** is used, so the tests never spend your real quota.
+There are 47 tests. They check the farm brain (crop stage, water need, disease risk, spray window), the RAG search (English and Hindi), the chat and scan APIs, input validation, the model router (retired, busy and out-of-quota models, a rejected API key) and the password lock. A **fake Gemini server** is used, so the tests never spend your real quota.
 
 ## Project structure
 
@@ -106,6 +107,7 @@ test/              automated tests
 ## Honest limitations (good for the write-up)
 
 - The risk forecast and water numbers are **estimates**. The disease rules are simplified versions of published models, leaf wetness is guessed from humidity, and the stage lengths are FAO averages, not tuned to a variety or region. They need checking against real fields.
+- The powdery mildew index was built for grapes in California. FarmerMate uses it unchanged except that a day with missing station data holds the score instead of lowering it. On the station's data it has read high almost every day since late November, so it needs checking against real plant checks before the thresholds can be trusted here. The station sits in a box, so its temperature may not match the leaves.
 - The knowledge base is 32 guides written for this prototype from public extension advice (ICAR, state agri universities, FAO IPM). **An agronomist should review them** before real farmers rely on them. This is a perfect question for industry validation.
 - AI photo diagnosis can be wrong, especially with blurry photos or diseases that look alike. The app shows a confidence level and points farmers to the Kisan Call Centre (1800-180-1551) or the local KVK for serious problems.
 - On the Gemini free tier, Google may use requests to improve its products, and there are per-minute and per-day limits. That's fine for a prototype; a real launch would use the paid tier.

@@ -14,6 +14,7 @@ export const STATION = {
   url: 'https://xfqgpwgarwcyjlbscpjv.supabase.co',
   key: 'sb_publishable_j0WW6W_a0nO82HJepc32ZQ_oAeC8w43',
   everyMin: 10,
+  utcOffsetMin: 240, // Dubai is UTC+4 all year (no daylight saving)
 };
 
 /** Last `hours` of readings, oldest first.
@@ -127,7 +128,7 @@ export async function fetchStationForecast() {
   const { lat, lon } = STATION.place;
   const url =
     `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-    '&hourly=temperature_2m,relative_humidity_2m&past_days=7&forecast_days=1&timezone=auto';
+    '&hourly=temperature_2m,relative_humidity_2m&past_days=7&forecast_days=3&timezone=auto';
   const res = await fetch(url);
   if (!res.ok) throw new Error('forecast');
   const d = await res.json();
